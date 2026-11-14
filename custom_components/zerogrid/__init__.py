@@ -968,8 +968,19 @@ async def _recalculate_load_control(hass: HomeAssistant, entry_id: str):
                     load_name,
                 )
 
+        # An external constraint that forbids the load (bed occupied, car not
+        # ready) takes effect straight away. The switch rate limit exists to stop
+        # fluctuating power from cycling a load, not to hold one on against a veto.
+        # Turning back on is still rate limited, so a flapping constraint cannot
+        # cycle the load either.
+        vetoed_off = (
+            load_config.can_turn_on_entity is not None
+            and not load_state.can_turn_on
+            and (previous_plan.is_on or load_state.is_on)
+        )
+
         # Prevent toggling if rate limited
-        if load_state.is_switch_rate_limited:
+        if load_state.is_switch_rate_limited and not vetoed_off:
             if should_be_on != (previous_plan.is_on or load_state.is_on):
                 if should_be_on:
                     _LOGGER.debug(

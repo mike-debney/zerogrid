@@ -91,6 +91,66 @@ def test_a_switch_rate_limited_load_is_not_turned_off(house):
     assert not house.was_turned_off("Dehumidifier")
 
 
+def _vetoable_fan(make):
+    from conftest import load
+
+    return make(
+        {
+            "name": "ZeroGrid",
+            "max_total_load_amps": 63.0,
+            "max_grid_import_amps": 63.0,
+            "max_solar_generation_amps": 0.0,
+            "house_consumption_amps_entity": "sensor.house_current",
+            "controllable_loads": [
+                load(
+                    "Bedroom Fan",
+                    "climate.bedroom_fan",
+                    "sensor.bedroom_fan_current",
+                    min_amps=8.0,
+                    max_amps=8.0,
+                    min_toggle_interval_seconds=600,
+                    can_turn_on_entity="binary_sensor.can_turn_on_bedroom_fan",
+                )
+            ],
+        }
+    )
+
+
+def test_an_external_constraint_turns_a_load_off_despite_the_switch_rate_limit(make):
+    """Getting into bed turns the fan off even if it only just came on."""
+    fan = _vetoable_fan(make)
+    fan.set_house_amps(10.0)
+    fan.adopt("Bedroom Fan", amps=8.0)
+    fan.state.controllable_loads["Bedroom Fan"].last_toggled = datetime.now()
+    fan.set_can_turn_on("Bedroom Fan", False)
+    fan.clear_calls()
+
+    fan.recalculate()
+
+    assert fan.was_turned_off("Bedroom Fan")
+    assert not fan.planned_on("Bedroom Fan")
+
+
+def test_a_flapping_constraint_does_not_turn_a_load_back_on_early(make):
+    """Rolling over in bed must not cycle the fan: turning on stays rate limited."""
+    fan = _vetoable_fan(make)
+    fan.set_house_amps(10.0)
+    fan.adopt("Bedroom Fan", amps=8.0)
+    fan.state.controllable_loads["Bedroom Fan"].last_toggled = datetime.now()
+    fan.set_can_turn_on("Bedroom Fan", False)
+    fan.recalculate()
+    assert fan.was_turned_off("Bedroom Fan")
+    fan.set_switch("Bedroom Fan", False)
+    fan.set_load_amps("Bedroom Fan", 0.0)
+    fan.set_house_amps(2.0)
+
+    fan.set_can_turn_on("Bedroom Fan", True)
+    fan.clear_calls()
+    fan.recalculate()
+
+    assert not fan.was_turned_on("Bedroom Fan")
+
+
 def test_a_switch_rate_limited_load_is_not_turned_on(house):
     house.set_house_amps(5.0)
     house.set_switch("Dehumidifier", False)
