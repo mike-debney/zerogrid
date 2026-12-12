@@ -20,6 +20,7 @@ class ControllableLoadConfig:
     can_turn_on_entity: str | None = None
     can_turn_on_ignore_unavailable: bool = False
     assume_always_under_load_control: bool = False
+    active_entity: str | None = None
 
 
 class Config:

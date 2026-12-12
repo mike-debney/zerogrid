@@ -117,6 +117,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             entity_ids.append(load_config.switch_entity)
         if load_config.can_turn_on_entity is not None:
             entity_ids.append(load_config.can_turn_on_entity)
+        if load_config.active_entity is not None:
+            entity_ids.append(load_config.active_entity)
 
     async def state_automation_listener(event: Event[EventStateChangedData]) -> None:
         if event.event_type != "state_changed":
@@ -184,6 +186,16 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                         )
                     else:
                         load.can_turn_on = False
+
+                # Separate from the chain above: the active entity may well be
+                # the same entity as the can turn on constraint.
+                if (
+                    load_config.active_entity is not None
+                    and entity_id == load_config.active_entity
+                ):
+                    apply_active_state(
+                        hass, entry.entry_id, load_config, load, new_state
+                    )
 
     async def state_time_listener(now: datetime) -> None:
         if config.enable_automatic_recalculation:
@@ -265,8 +277,9 @@ def apply_switch_state(
 
     load.is_on = new_state.state != STATE_OFF
 
-    # If option enabled, assume load is under control when on
-    if load.is_on and config.assume_always_under_load_control:
+    # If option enabled, assume load is under control when on. An inactive
+    # load is never ours, however it came to be on.
+    if load.is_on and config.assume_always_under_load_control and load.is_active:
         load.is_under_load_control = True
 
     if load.is_on:
@@ -282,6 +295,60 @@ def apply_switch_state(
         load.on_since = None
 
     _LOGGER.debug("Load %s switch changed to %s", config.name, new_state.state)
+
+
+def is_active_state(new_state) -> bool:
+    """Return whether an active entity state lets us manage its load.
+
+    Only an explicit "off" makes a load inactive. Unknown or unavailable keeps
+    it under management, which is the safe side: the alternative is to stop
+    budgeting a load that may be drawing from the house.
+    """
+    return new_state is None or new_state.state != STATE_OFF
+
+
+def apply_active_state(
+    hass: HomeAssistant,
+    entry_id: str,
+    config: ControllableLoadConfig,
+    load: ControllableLoadState,
+    new_state,
+) -> None:
+    """Take a load's active state from its active entity.
+
+    An inactive load is left entirely alone - a car charging away from home
+    draws nothing from this house, and switching or throttling it there stops
+    it charging. When it becomes active again it is taken back the same way it
+    would be at start up.
+    """
+    is_active = is_active_state(new_state)
+    if is_active == load.is_active:
+        return
+    load.is_active = is_active
+
+    state = hass.data[DOMAIN][entry_id]["state"]
+    # The uncontrolled figure no longer covers the same set of loads.
+    state.last_settled_uncontrolled_amps = None
+    load.switch_command_on = None
+    load.switch_command_since = None
+
+    if not is_active:
+        load.is_under_load_control = False
+        # A backoff from a failed command has no meaning while we are not
+        # sending any, and would leave the unresponsive sensor on all along.
+        if load.command_failures > 0 or load.command_retry_after is not None:
+            mark_load_responsive(hass, entry_id, config.name)
+        _LOGGER.info("Load %s is inactive, leaving it alone", config.name)
+        return
+
+    # Its meter reading from while it was away says nothing about now, so a
+    # load that is already on gets a fresh measurement delay.
+    if load.is_on:
+        load.is_under_load_control = config.assume_always_under_load_control
+        load.on_since = datetime.now()
+    else:
+        load.is_under_load_control = False
+    _LOGGER.info("Load %s is active, resuming control", config.name)
 
 
 def parse_config(config: Config, domain_config) -> None:
@@ -370,6 +437,7 @@ def parse_config(config: Config, domain_config) -> None:
         control_config.assume_always_under_load_control = control.get(
             "assume_always_under_load_control", False
         )
+        control_config.active_entity = control.get("active_entity", None)
         config.controllable_loads[control_config.name] = control_config
 
     _LOGGER.debug("Config successful: %s", config)
@@ -399,6 +467,11 @@ def initialise_state(
         load_config = config.controllable_loads[load_name]
         load_state = ControllableLoadState()
 
+        if load_config.active_entity is not None:
+            load_state.is_active = is_active_state(
+                hass.states.get(load_config.active_entity)
+            )
+
         switch_state = hass.states.get(load_config.switch_entity)
         if is_entity_usable(switch_state):
             # A climate entity's state is its HVAC mode (heat, cool, ...) and is
@@ -412,6 +485,8 @@ def initialise_state(
                 load_state.is_under_load_control = (
                     load_state.is_on
                 )  # Assume under control initially
+            if not load_state.is_active:
+                load_state.is_under_load_control = False
             if load_state.is_on and load_state.is_under_load_control:
                 load_state.on_since = datetime.now()
             else:
@@ -488,6 +563,10 @@ async def calculate_effective_available_power(
     for load_name in state.controllable_loads:
         load_state = state.controllable_loads[load_name]
         load_plan = plan.controllable_loads.get(load_name)
+
+        if not load_state.is_active:
+            # Whatever it draws, it does not draw it here.
+            continue
 
         if load_state.is_under_load_control and load_state.is_on:
             load_config = config.controllable_loads[load_name]
@@ -624,7 +703,7 @@ def reset_load_control_state(config: Config, state: State) -> None:
     state.last_settled_uncontrolled_amps = None
     for control in config.controllable_loads.values():
         load = state.controllable_loads[control.name]
-        load.is_under_load_control = True
+        load.is_under_load_control = load.is_active
         load.last_throttled = None
         load.last_toggled = None
         load.switch_command_on = None
@@ -887,6 +966,19 @@ async def _recalculate_load_control(hass: HomeAssistant, entry_id: str):
             > now
         )
 
+        if not load_state.is_active:
+            # Not ours to manage right now. Plan it where it is, with nothing
+            # reserved, so it is not switched or throttled from here.
+            load_plan.is_on = load_state.is_on
+            if load_config.can_throttle:
+                load_plan.throttle_amps = load_plan.current_throttle_amps = (
+                    read_current_throttle_amps(
+                        hass, load_config, previous_plan.throttle_amps
+                    )
+                )
+            _LOGGER.debug("Load %s is inactive, skipping control", load_name)
+            continue
+
         if not load_state.is_under_load_control and load_state.is_on:
             # Load is manually turned on - we have no control
             load_plan.is_on = load_state.is_on
@@ -1055,6 +1147,8 @@ async def _recalculate_load_control(hass: HomeAssistant, entry_id: str):
         # Skip non-throttleable loads and loads that are off
         if not load_config.can_throttle or not load_plan.is_on or not load_state.is_on:
             continue
+        if not load_state.is_active:
+            continue  # Not ours to throttle
         if is_load_unresponsive(load_state, now):
             continue  # Held where it is by the first pass
 
@@ -1237,6 +1331,10 @@ async def execute_plan(hass: HomeAssistant, plan: PlanState, entry_id: str):
         load_state = state.controllable_loads[load_name]
         previous_plan = committed_plan.controllable_loads[load_name]
         new_plan = plan.controllable_loads[load_name]
+
+        # An inactive load is never sent anything.
+        if not load_state.is_active:
+            continue
 
         # Turn on or off load only when we need to
         if not load_config.switch_entity:
@@ -1458,6 +1556,11 @@ async def safety_abort(hass: HomeAssistant, entry_id: str, force: bool = False):
     for load_name in config.controllable_loads:
         try:
             lconfig = config.controllable_loads[load_name]
+            if not state.controllable_loads[load_name].is_active:
+                # It draws nothing from this house, so cutting it makes
+                # nothing safer - it would only stop a car charging elsewhere.
+                _LOGGER.info("Leaving inactive load %s alone", load_name)
+                continue
             if is_entity_usable(hass.states.get(lconfig.switch_entity)):
                 # Sent even to a load in backoff: this is the one command worth
                 # an extra call. A failure is logged and recorded, and does not

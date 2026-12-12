@@ -11,6 +11,7 @@ ZeroGrid is a Home Assistant integration that intelligently manages controllable
 -   **Configurable rate limiting** - Reduces wear on contactors from rapid switching
 -   **Throttleable loads** - Support for loads that can operate at variable power levels (e.g., EV chargers can be throttled between minimum and maximum amperage)
 -   **External constraints** - Optional `can_turn_on_entity` allows external conditions to control whether a load can be turned on (e.g., only try to charge EV when car is plugged in)
+-   **Active entity** - Optional `active_entity` hands a load back entirely while it is off, for loads that are not always on this supply (e.g., a car that also charges away from home)
 -   **Overload detection** - Immediately sheds loads if consumption exceeds safe limits for more than `recalculate_interval_seconds`, automatically recovers once sufficient load is shed
 -   **Emergency abort** - Cuts all loads if house power consumption sensor become unavailable for more than 120s
 
@@ -60,6 +61,18 @@ The optional `can_turn_on_entity` allows you to prevent a load from being turned
     -   Only charge EV when car is plugged in (`binary_sensor.car_plugged_in`)
     -   Only heat pool when home is occupied (`binary_sensor.home_occupied`)
     -   Only run heat pump during off-peak hours (`binary_sensor.off_peak_period`)
+
+### Active Entity
+
+The optional `active_entity` says whether a load is on the supply ZeroGrid manages at all. While it is "off" the load is left entirely alone:
+
+-   It is never switched or throttled, whatever its `can_turn_on_entity` says
+-   Its draw is not counted against the house, and it takes no share of the available power
+-   A safety abort does not turn it off
+
+When the entity turns back "on", the load is taken back as it would be at start up: if it is already on, it is treated as under load control only with `assume_always_under_load_control`, and its meter is not trusted until `load_measurement_delay_seconds` has passed. An unknown or unavailable active entity counts as "on", so losing the signal never stops ZeroGrid budgeting a load that may be drawing from the house.
+
+This matters for loads whose switch is not tied to the house, such as a car's own charge switch and charging amps from its vehicle integration. Those work wherever the car is plugged in, so without an active entity a car charging away from home would be vetoed by its `can_turn_on_entity` and told to stop. Point `active_entity` at something that is only "on" when the car is on the home supply, such as the home charger's vehicle connected sensor.
 
 ## Installation
 
@@ -124,6 +137,7 @@ Each controllable load has the following configuration:
 | `can_turn_on_entity` | No | - | Binary sensor or input_boolean that must be "on" for the load to be turned on |
 | `can_turn_on_ignore_unavailable` | No | false | Allow load to turn on even when `can_turn_on_entity` is unavailable |
 | `assume_always_under_load_control` | No | false | Treat load as under ZeroGrid control whenever it is on, even if turned on externally |
+| `active_entity` | No | - | Binary sensor or input_boolean; while it is "off" the load is left entirely alone (not switched, throttled or counted). Unknown or unavailable counts as "on" |
 | `solar_turn_on_window_seconds` | No | 600 | Time window to wait for sufficient solar surplus before turning on this load (only when grid import is disabled) |
 | `solar_turn_off_window_seconds` | No | 300 | Time window to wait before turning off this load when average solar surplus becomes insufficient (only when grid import is disabled) |
 

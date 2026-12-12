@@ -115,6 +115,7 @@ _install_homeassistant_stubs()
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from custom_components.zerogrid import (  # noqa: E402
+    apply_active_state,
     apply_switch_state,
     calculate_effective_available_power,
     execute_plan,
@@ -322,6 +323,14 @@ class Harness:
         for name, cfg in self.config.controllable_loads.items():
             if entity_id == cfg.switch_entity:
                 apply_switch_state(cfg, self.state.controllable_loads[name], new_state)
+            if entity_id == cfg.active_entity:
+                apply_active_state(
+                    self.hass,
+                    self.entry_id,
+                    cfg,
+                    self.state.controllable_loads[name],
+                    new_state,
+                )
 
     # -- inputs ----------------------------------------------------------
     def set_house_amps(self, amps: float) -> None:
@@ -352,6 +361,11 @@ class Harness:
         if cfg.can_turn_on_entity:
             self.hass.states.set(cfg.can_turn_on_entity, "on" if allowed else "off")
         self.state.controllable_loads[name].can_turn_on = allowed
+
+    def set_active(self, name: str, state: str) -> None:
+        """Report a load's active entity, as the real listener would."""
+        cfg = self.config.controllable_loads[name]
+        self.hass.states.set(cfg.active_entity, state)
 
     def set_throttle_setpoint(self, name: str, amps: float) -> None:
         cfg = self.config.controllable_loads[name]
@@ -468,6 +482,8 @@ def build(
             hass.states.set(block["throttle_amps_entity"], 0)
         if block.get("can_turn_on_entity"):
             hass.states.set(block["can_turn_on_entity"], "on")
+        if block.get("active_entity") and hass.states.get(block["active_entity"]) is None:
+            hass.states.set(block["active_entity"], "on")
     hass.states.set(config_data["house_consumption_amps_entity"], 0)
     if config_data.get("solar_generation_amps_entity"):
         hass.states.set(config_data["solar_generation_amps_entity"], 0)
