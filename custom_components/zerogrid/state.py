@@ -44,6 +44,10 @@ class ControllableLoadState:
         self.is_throttle_rate_limited: bool = False
         self.on_since: datetime | None = None
         self.can_turn_on: bool = True  # External constraint allowing turn on
+        # False while the load's active entity is off: the load is somewhere
+        # this integration does not manage (a car charging away from home), so
+        # it is neither switched, throttled nor counted against the house.
+        self.is_active: bool = True
         # The on/off command we last sent and are still waiting to see
         # reflected in the switch's own state.
         self.switch_command_on: bool | None = None

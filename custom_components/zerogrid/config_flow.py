@@ -244,6 +244,11 @@ class ZeroGridConfigFlow(ConfigFlow, domain=DOMAIN):
                 vol.Optional(
                     "assume_always_under_load_control", default=False
                 ): selector.BooleanSelector(),
+                vol.Optional("active_entity"): selector.EntitySelector(
+                    selector.EntitySelectorConfig(
+                        domain=["binary_sensor", "input_boolean"]
+                    )
+                ),
                 vol.Optional(
                     "solar_turn_on_window_seconds",
                     default=DEFAULT_SOLAR_TURN_ON_WINDOW,
@@ -572,6 +577,11 @@ class ZeroGridOptionsFlow(OptionsFlow):
                 vol.Optional(
                     "assume_always_under_load_control", default=False
                 ): selector.BooleanSelector(),
+                vol.Optional("active_entity"): selector.EntitySelector(
+                    selector.EntitySelectorConfig(
+                        domain=["binary_sensor", "input_boolean"]
+                    )
+                ),
                 vol.Optional(
                     "solar_turn_on_window_seconds",
                     default=DEFAULT_SOLAR_TURN_ON_WINDOW,
@@ -653,6 +663,7 @@ class ZeroGridOptionsFlow(OptionsFlow):
         # Build schema with all fields (matching config flow order)
         throttle_entity = current_load.get("throttle_amps_entity")
         can_turn_on = current_load.get("can_turn_on_entity")
+        active_entity = current_load.get("active_entity")
 
         # Build schema fields conditionally based on whether optional entities have values
         schema_fields: dict[vol.Marker, Any] = {
@@ -750,6 +761,19 @@ class ZeroGridOptionsFlow(OptionsFlow):
                 default=current_load.get("assume_always_under_load_control", False),
             )
         ] = selector.BooleanSelector()
+
+        if active_entity:
+            schema_fields[vol.Optional("active_entity", default=active_entity)] = (
+                selector.EntitySelector(
+                    selector.EntitySelectorConfig(
+                        domain=["binary_sensor", "input_boolean"]
+                    )
+                )
+            )
+        else:
+            schema_fields[vol.Optional("active_entity")] = selector.EntitySelector(
+                selector.EntitySelectorConfig(domain=["binary_sensor", "input_boolean"])
+            )
 
         schema_fields[
             vol.Optional(
