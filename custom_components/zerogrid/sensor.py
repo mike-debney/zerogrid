@@ -9,8 +9,9 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import UnitOfElectricCurrent
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.util import slugify
 
-from .const import DOMAIN, get_device_info
+from .const import DOMAIN, LOAD_STATUS_DISABLED, LOAD_STATUSES, get_device_info
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -47,12 +48,23 @@ async def async_setup_entry(
         max_safe_load_sensor
     )
 
+    # One per load, saying what load control is doing with it.
+    config = hass.data[DOMAIN][entry.entry_id]["config"]
+    load_status_sensors = {
+        load_name: LoadStatusSensor(entry, device_info, load_name)
+        for load_name in config.controllable_loads
+    }
+    hass.data[DOMAIN][entry.entry_id]["entities"]["load_status_sensors"] = (
+        load_status_sensors
+    )
+
     async_add_entities(
         [
             available_load_sensor,
             controlled_load_sensor,
             uncontrolled_load_sensor,
             max_safe_load_sensor,
+            *load_status_sensors.values(),
         ]
     )
 
@@ -143,3 +155,31 @@ class MaxSafeLoadAmpsSensor(SensorEntity):
         """Update the sensor value and notify HA."""
         self._attr_native_value = round(amps, 2)
         self.async_write_ha_state()
+
+
+class LoadStatusSensor(SensorEntity):
+    """Sensor saying what load control is doing with a load."""
+
+    _attr_has_entity_name = True
+    _attr_device_class = SensorDeviceClass.ENUM
+    _attr_options = LOAD_STATUSES
+    _attr_translation_key = "load_status"
+    _attr_should_poll = False
+
+    def __init__(self, entry: ConfigEntry, device_info, load_name: str) -> None:
+        """Initialize the sensor."""
+        self._attr_name = f"{load_name} status"
+        self._attr_unique_id = f"{entry.entry_id}_{slugify(load_name)}_status"
+        self._attr_native_value = LOAD_STATUS_DISABLED
+        self._attr_device_info = device_info
+
+    @callback
+    def update_state(self, status: str) -> None:
+        """Update the status, and notify HA if it changed."""
+        if status == self._attr_native_value:
+            return
+        self._attr_native_value = status
+        # The switch platform can run a recalculation before this entity has
+        # been added. Home Assistant writes the current value when it is.
+        if self.hass is not None:
+            self.async_write_ha_state()

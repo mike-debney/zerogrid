@@ -239,6 +239,19 @@
       "reserved_current": {
         "name": "Reserved current"
       }
-    }
+    },
+      "sensor": {
+        "load_status": {
+          "state": {
+            "controlled": "Controlled",
+            "waiting": "Waiting for power",
+            "blocked": "Not allowed to run",
+            "manual": "Switched on manually",
+            "unresponsive": "Unresponsive",
+            "inactive": "Inactive",
+            "disabled": "Load control off"
+          }
+        }
+      }
   }
 }

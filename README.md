@@ -155,9 +155,23 @@ ZeroGrid creates the following entities that indicate how the system is performi
 | `sensor.zerogrid_max_safe_load`       | Maximum safe total load (amps). Calculated from configured limits plus safety margin.                                                                                                                                    |
 | `binary_sensor.zerogrid_overload`     | Indicates if the system is in an overload state (on = overload detected). Clears automatically when system recovers.                                                                                                     |
 | `binary_sensor.zerogrid_safety_abort` | Indicates if a safety abort has occurred because critical sensor data is unavailable.                                                                                                                                    |
+| `binary_sensor.zerogrid_<load>_unresponsive` | On while a load is not accepting commands. |
+| `sensor.zerogrid_<load>_status`       | What load control is doing with a load, see below. |
 | `switch.zerogrid_enable_load_control` | Master enable/disable for load control. When off, no loads will be automatically controlled. Cycling this also resets any throttling timers.                                                                             |
 | `switch.zerogrid_allow_grid_import`   | Enable/disable grid import. When off, only solar power can be used for controllable loads.                                                                                                                               |
 | `number.zerogrid_reserved_current`    | Amount of current to reserve from the available load (amps), reducing the power available for controllable loads. Can be used to account for charging a battery which may not be included in the house consumption load. |
+
+Each load's status sensor is one of:
+
+| State          | Meaning                                                                     |
+| -------------- | --------------------------------------------------------------------------- |
+| `controlled`   | On, and run by ZeroGrid                                                     |
+| `waiting`      | Off, and will be turned on when there is enough power for it                |
+| `blocked`      | Off because its `can_turn_on_entity` is not "on"                            |
+| `manual`       | On, but not turned on by ZeroGrid                                           |
+| `unresponsive` | Not accepting commands                                                      |
+| `inactive`     | Left alone because its `active_entity` is "off"                             |
+| `disabled`     | Load control is turned off                                                  |
 
 ## Development
 

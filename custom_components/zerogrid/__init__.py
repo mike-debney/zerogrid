@@ -19,7 +19,18 @@ from homeassistant.helpers.event import (
 from homeassistant.helpers.typing import ConfigType
 
 from .config import Config, ControllableLoadConfig
-from .const import ALLOW_GRID_IMPORT_SWITCH_ID, DOMAIN, ENABLE_LOAD_CONTROL_SWITCH_ID
+from .const import (
+    ALLOW_GRID_IMPORT_SWITCH_ID,
+    DOMAIN,
+    ENABLE_LOAD_CONTROL_SWITCH_ID,
+    LOAD_STATUS_BLOCKED,
+    LOAD_STATUS_CONTROLLED,
+    LOAD_STATUS_DISABLED,
+    LOAD_STATUS_INACTIVE,
+    LOAD_STATUS_MANUAL,
+    LOAD_STATUS_UNRESPONSIVE,
+    LOAD_STATUS_WAITING,
+)
 from .helpers import is_entity_usable, parse_amps, parse_entity_domain
 from .state import ControllableLoadPlanState, ControllableLoadState, PlanState, State
 
@@ -196,6 +207,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                     apply_active_state(
                         hass, entry.entry_id, load_config, load, new_state
                     )
+
+            update_load_status_sensors(hass, entry.entry_id)
 
     async def state_time_listener(now: datetime) -> None:
         if config.enable_automatic_recalculation:
@@ -775,6 +788,46 @@ def update_unresponsive_sensor(
         sensors[load_name].update_state(unresponsive)
 
 
+def get_load_status(
+    config: ControllableLoadConfig, load: ControllableLoadState, enabled: bool
+) -> str:
+    """Return what load control is doing with a load."""
+    if not enabled:
+        return LOAD_STATUS_DISABLED
+    if not load.is_active:
+        return LOAD_STATUS_INACTIVE
+    # Until a command gets through again, rather than only during the backoff,
+    # so that this agrees with the unresponsive sensor.
+    if load.command_failures > 0:
+        return LOAD_STATUS_UNRESPONSIVE
+    if load.is_on:
+        if load.is_under_load_control:
+            return LOAD_STATUS_CONTROLLED
+        return LOAD_STATUS_MANUAL
+    if config.can_turn_on_entity is not None and not load.can_turn_on:
+        return LOAD_STATUS_BLOCKED
+    return LOAD_STATUS_WAITING
+
+
+def update_load_status_sensors(hass: HomeAssistant, entry_id: str) -> None:
+    """Report what load control is doing with each load on its status sensor."""
+    entry_data = hass.data.get(DOMAIN, {}).get(entry_id)
+    if entry_data is None:
+        return  # Unloaded while a recalculation was running
+    config = entry_data["config"]
+    state = entry_data["state"]
+    sensors = entry_data.get("entities", {}).get("load_status_sensors", {})
+    for load_name, sensor in sensors.items():
+        if load_name in config.controllable_loads:
+            sensor.update_state(
+                get_load_status(
+                    config.controllable_loads[load_name],
+                    state.controllable_loads[load_name],
+                    state.enable_load_control,
+                )
+            )
+
+
 async def call_load_service(
     hass: HomeAssistant,
     entry_id: str,
@@ -858,6 +911,7 @@ async def recalculate_load_control(hass: HomeAssistant, entry_id: str):
         await _recalculate_load_control(hass, entry_id)
     finally:
         state.recalculating = False
+        update_load_status_sensors(hass, entry_id)
 
 
 async def _recalculate_load_control(hass: HomeAssistant, entry_id: str):
@@ -1596,3 +1650,5 @@ async def safety_abort(hass: HomeAssistant, entry_id: str, force: bool = False):
             load_plan.throttle_amps = 0.0
         except (ValueError, KeyError, RuntimeError) as err:
             _LOGGER.error("Failed to turn off load %s for safety: %s", load_name, err)
+
+    update_load_status_sensors(hass, entry_id)

@@ -12,6 +12,24 @@ ALLOW_GRID_IMPORT_SWITCH_ID = f"{DOMAIN}_allow_grid_import"
 # or restore a load.
 LOAD_SWITCH_DOMAINS = ["switch", "input_boolean", "climate", "humidifier"]
 
+# What load control is doing with a load, as reported by its status sensor.
+LOAD_STATUS_CONTROLLED = "controlled"  # On, and ZeroGrid is running it
+LOAD_STATUS_WAITING = "waiting"  # Off until there is power for it
+LOAD_STATUS_BLOCKED = "blocked"  # Off because its can turn on entity forbids it
+LOAD_STATUS_MANUAL = "manual"  # On, but not switched on by ZeroGrid
+LOAD_STATUS_UNRESPONSIVE = "unresponsive"  # Not accepting commands
+LOAD_STATUS_INACTIVE = "inactive"  # Its active entity is off
+LOAD_STATUS_DISABLED = "disabled"  # Load control is switched off
+LOAD_STATUSES = [
+    LOAD_STATUS_CONTROLLED,
+    LOAD_STATUS_WAITING,
+    LOAD_STATUS_BLOCKED,
+    LOAD_STATUS_MANUAL,
+    LOAD_STATUS_UNRESPONSIVE,
+    LOAD_STATUS_INACTIVE,
+    LOAD_STATUS_DISABLED,
+]
+
 
 def get_device_info(entry: ConfigEntry) -> DeviceInfo:
     """Get device info for the ZeroGrid load controller."""
